@@ -68,6 +68,13 @@ private:
     static constexpr uint32_t drapeTileSize = 512;
     static constexpr uint32_t drapeQualityFactor = 2;
     TexturePool texturePool{drapeTileSize * drapeQualityFactor};
+    /// The layer list the drape targets were baked from, and a fingerprint of its layer and
+    /// source ids: a different style (a whole setStyleURL, say) must not keep showing the
+    /// previous one's content, which the per-target drape signature does not notice.
+    const void* drapeLayersSeen = nullptr;
+    std::size_t drapeStyleFingerprint = 0;
+    /// This frame's layer revisions (see PaintParameters::drapeLayerRevisions).
+    std::unordered_map<std::string, std::uintptr_t> layerIdentities;
 
     gfx::RendererBackend& backend;
 
@@ -105,6 +112,8 @@ private:
     // point the DEM source is resolved) a bounded number of times so a genuinely empty
     // cover cannot spin forever.
     int terrainCoverRetryFrames = 4;
+    // Consecutive frames the terrain was behind (deferred drapes or tiles); see Renderer::Impl::render.
+    uint32_t terrainPendingFrames = 0;
     /// Last terrain height reported under the map centre, so an unchanged surface does not
     /// post an observer message every frame.
     double lastReportedCenterElevation = 0.0;

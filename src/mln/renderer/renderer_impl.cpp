@@ -263,9 +263,34 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
         // built), leaving the first frame with an empty cover and no terrain -
         // permanent blankness in single-frame still renders (the render tests).
         terrain->prepareSource(orchestrator);
+        // A new style (or layers or sources added or removed) invalidates every baked drape
+        // target: drop them so they are rendered afresh from what the map now shows. Checked only
+        // when the layer list object changes, and compared by ids, so paint changes (which the
+        // drape signature already covers) do not rebake the whole cover.
+        if (updateParameters->layers.get() != drapeLayersSeen) {
+            drapeLayersSeen = updateParameters->layers.get();
+            std::size_t fingerprint = 0;
+            const auto mix = [&](const std::string& id) {
+                fingerprint ^= std::hash<std::string>{}(id) + 0x9e3779b97f4a7c15ULL + (fingerprint << 6) +
+                               (fingerprint >> 2);
+            };
+            for (const auto& layer : *updateParameters->layers) mix(layer->id);
+            for (const auto& source : *updateParameters->sources) mix(source->id);
+            if (fingerprint != drapeStyleFingerprint) {
+                drapeStyleFingerprint = fingerprint;
+                texturePool.removeStaleRenderTargets({});
+            }
+        }
         const std::set<UnwrappedTileID> demTileIDs = terrain->computeMeshCover(state, updateParameters);
+        // Full-size drape textures only for the finest tiles of the cover - the ones nearest the
+        // camera, where the ground is magnified most; the coarser tiles further out get a quarter
+        // of the memory. At 1024 px each target costs ~9 MB with its stencil, and a pitched cover
+        // over relief runs to dozens of them: all full size, an older phone ran out of GPU memory.
+        uint8_t finestZoom = 0;
+        for (const auto& id : demTileIDs) finestZoom = std::max(finestZoom, id.canonical.z);
         for (const auto& id : demTileIDs) {
-            texturePool.createRenderTarget(context, id, renderTreeParameters.backgroundColor);
+            const uint32_t size = id.canonical.z >= finestZoom ? drapeTileSize * drapeQualityFactor : drapeTileSize;
+            texturePool.createRenderTarget(context, id, renderTreeParameters.backgroundColor, size);
         }
         texturePool.removeStaleRenderTargets(demTileIDs);
         frameDrapeTargetCount = demTileIDs.size();
@@ -365,12 +390,25 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
             std::size_t drapedGroupCount = 0;
             std::vector<std::pair<UnwrappedTileID, std::size_t>> drapedTiles;
             drapedTiles.reserve(1024);
+            // Layer id -> revision of its style (RenderLayer::styleRevision), from this frame's tree.
+            layerIdentities.clear();
+            for (const auto& item : renderTree.getLayerRenderItemMap()) {
+                const RenderLayer& layer = item.layer.get();
+                layerIdentities.emplace(layer.getID(), static_cast<std::uintptr_t>(layer.styleRevision));
+            }
             orchestrator.visitLayerGroups([&](LayerGroupBase& layerGroup) {
                 if (layerGroup.getType() != LayerGroupBase::Type::TileLayerGroup ||
                     !layerGroup.shouldRenderToTerrain()) {
                     return;
                 }
                 drapedGroupCount++;
+                // The layer's style object is replaced when the app changes its paint or layout
+                // (setPaintProperty and the like) - not on zoom, fades or transitions. Folding it
+                // in re-bakes, only under that layer's tiles, a drape the app is animating (a
+                // replay revealing a route by its line-gradient), which otherwise showed a stale
+                // bake until something else invalidated it.
+                const auto found = layerIdentities.find(layerGroup.getName());
+                const std::uintptr_t layerIdentity = found != layerIdentities.end() ? found->second : 0;
                 static_cast<TileLayerGroup&>(layerGroup).visitDrawables([&](const gfx::Drawable& drawable) {
                     if (!drawable.getEnabled() || !drawable.getTileID()) {
                         return;
@@ -381,6 +419,7 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                     util::hash_combine(h, tile.canonical.z);
                     util::hash_combine(h, tile.canonical.x);
                     util::hash_combine(h, tile.canonical.y);
+                    util::hash_combine(h, layerIdentity);
                     // Fold the source bucket's identity so an in-place content upgrade - a drape
                     // built from an over-zoomed ancestor bucket, then the tile's own native bucket
                     // loads under the same covering-tile id - re-renders the drape instead of
@@ -435,6 +474,7 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                 });
             }
             parameters.perTargetDrapeSignature = &perTargetDrapeSignature;
+            parameters.drapeLayerRevisions = &layerIdentities;
         }
         // Latch whether the drape cover had targets this frame, for the re-bake trigger above.
         terrainHadCoverLastFrame = frameDrapeTargetCount > 0;
@@ -587,8 +627,17 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
         int drapeBudget = drapeCap > 0 ? drapeCap : (1 << 30);
         orchestrator.visitRenderTargets([&](RenderTarget& renderTarget) {
             if (renderTarget.getDrapeTileID()) {
-                const auto res = renderTarget.render(
-                    orchestrator, renderTree, parameters, /*canRerender=*/drapeBudget > 0);
+                // Out of GPU memory for a drape texture (Metal returns no texture and the backend
+                // throws bad_alloc): keep the target's last bake and go on, rather than abort the
+                // app. The next frame tries again, by which time the cover may be smaller.
+                RenderTarget::RenderResult res;
+                try {
+                    res = renderTarget.render(orchestrator, renderTree, parameters, /*canRerender=*/drapeBudget > 0);
+                } catch (const std::bad_alloc&) {
+                    Log::Warning(Event::Render, "Terrain: out of memory for a drape target; skipped this frame");
+                    drapeWorkDeferred = true;
+                    return;
+                }
                 if (res == RenderTarget::RenderResult::Rendered) {
                     --drapeBudget;
                 } else if (res == RenderTarget::RenderResult::Deferred) {
@@ -753,25 +802,47 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
     // Report the rendered terrain height under the map centre. Only the render side has the
     // DEM, so this is the channel; whether the camera acts on it is the map's call
     // (Map::setCenterClampedToGround). Gated so a still map does not post a message a frame.
+    //
+    // Only a height the DEM actually has is reported. A frame on which no DEM tile covers the centre says nothing about
+    // the ground, and reporting 0 for it fed a loop that never let the map come to rest: the camera dropped to sea
+    // level, the next frame's tile cover (one frame behind the camera) then judged every DEM tile above the view and
+    // dropped it, which again left the centre without a DEM tile - flipping between the two heights every frame, at
+    // high zoom over mountains (TerrainIdle.ComesToRestPastTheDEMMaxzoom). Terrain switched off still takes the centre
+    // back to sea level.
     if (auto* terrain = orchestrator.getRenderTerrain()) {
-        const double centerElevation = terrain->getElevationForLatLng(updateParameters->transformState.getLatLng());
+        const std::optional<double> sampled = terrain->isEnabled() ? terrain->getElevationAtLatLng(
+                                                                         updateParameters->transformState.getLatLng())
+                                                                   : std::optional<double>(0.0);
+        const double centerElevation = sampled.value_or(lastReportedCenterElevation);
         if (std::abs(centerElevation - lastReportedCenterElevation) > 0.25) {
             lastReportedCenterElevation = centerElevation;
             observer->onTerrainCenterElevationChanged(centerElevation);
         }
     }
 
+    // Fully rendered only when the terrain has caught up too: a frame whose drape targets or
+    // new tiles were deferred (the per-frame budget, or a drape texture that could not be
+    // allocated) shows those tiles without their content - the style's background colour - and
+    // an app waiting for a complete frame (a snapshot, a video frame) must not take it.
+    const bool terrainDeferred = drapeWorkDeferred || context.newTileBuildWasDeferred() || terrainCoverPending;
+    // Bounded: a terrain that cannot catch up (a drape texture that can never be allocated, a tile that never
+    // loads) must not keep every frame partial for ever, or whoever waits for a complete frame waits for ever (the
+    // render tests of terrain/skirts-* did, on a software renderer). After this many partial frames in a row the
+    // frame counts as complete; the follow-up frames are still requested.
+    constexpr uint32_t maxTerrainPendingFrames = 120;
+    terrainPendingFrames = terrainDeferred ? terrainPendingFrames + 1 : 0;
+    const bool terrainPending = terrainDeferred && terrainPendingFrames <= maxTerrainPendingFrames;
+    const bool complete = renderTreeParameters.loaded && !terrainPending;
     observer->onDidFinishRenderingFrame(
-        renderTreeParameters.loaded ? RendererObserver::RenderMode::Full : RendererObserver::RenderMode::Partial,
+        complete ? RendererObserver::RenderMode::Full : RendererObserver::RenderMode::Partial,
         // Request a follow-up frame if the drape budget deferred any target or the tile-build
         // budget deferred any new tile, so deferred drapes/tiles catch up progressively even
         // after the interaction stops.
-        renderTreeParameters.needsRepaint || drapeWorkDeferred || context.newTileBuildWasDeferred() ||
-            terrainCoverPending,
+        renderTreeParameters.needsRepaint || terrainDeferred,
         renderTreeParameters.placementChanged,
         std::move(stats));
 
-    if (!renderTreeParameters.loaded) {
+    if (!complete) {
         renderState = RenderState::Partial;
     } else if (renderState != RenderState::Fully) {
         renderState = RenderState::Fully;
