@@ -384,6 +384,20 @@ TEST(Map, PixelForLatLngWithTheCenterPastTheAntimeridian) {
     }
 }
 
+// The elevation overload places by the same unwrapped center; at sea level it matches the plain one.
+TEST(Map, PixelForLatLngAtAnElevationWithTheCenterPastTheAntimeridian) {
+    MapTest<> test;
+    test.map.setSize({512, 512});
+    test.map.setBounds(BoundOptions().withLatLngBounds(LatLngBounds::hull({-10.0, 170.0}, {10.0, 190.0})));
+    test.map.jumpTo(CameraOptions().withCenter(LatLng{0.0, 181.0}).withZoom(4.0));
+    ASSERT_NEAR(181.0, test.map.getCameraOptions().center->longitude(), 1e-9);
+
+    const double degree = 512.0 * 16.0 / 360.0;
+    for (const auto& [longitude, x] : {std::pair{179.0, 256.0 - 2 * degree}, std::pair{-179.5, 256.0 - 0.5 * degree}}) {
+        EXPECT_NEAR(x, test.map.pixelForLatLng({0.0, longitude}, 0.0).x, 1e-6) << longitude;
+    }
+}
+
 // https://github.com/maplibre/maplibre-native/issues/3580
 // iOS ends a pan with a moveBy that has a duration while the gesture is still in progress. Across the antimeridian the
 // move starts a world away, and annotation views placed through pixelForLatLng vanished until the center crossed.
@@ -508,6 +522,78 @@ TEST(Map, SetStyleDefaultCamera) {
     test.map.jumpTo(test.map.getStyle().getDefaultCamera());
     camera = test.map.getCameraOptions();
     EXPECT_DOUBLE_EQ(*camera.zoom, 0.5);
+}
+
+// The terrain skirt setting is a per-map render option, not a style property, so it reaches
+// the renderer on UpdateParameters. Assert both ends: the accessor round-trips and the value
+// actually rides along to the frontend.
+// The map centre rides a plane at the centre altitude, not sea level. Driving the free camera
+// (an FPV/flight camera over terrain does this every frame) used to re-derive the centre from
+// the z = 0 intersection, which both zeroed the altitude and teleported the centre.
+TEST(Map, FreeCameraPreservesCentreAltitude) {
+    MapTest<> test;
+    test.map.getStyle().loadJSON(util::read_file("test/fixtures/api/empty.json"));
+
+    const LatLng center{47.2692, 11.4041};
+    test.map.jumpTo(CameraOptions().withCenter(center).withZoom(13.0).withPitch(60.0));
+    test.map.jumpTo(CameraOptions().withCenterAltitude(1500.0));
+    test.runLoop.runOnce();
+    test.frontend.render(test.map);
+
+    const auto before = test.map.getCameraOptions({});
+    ASSERT_TRUE(before.centerAltitude.has_value());
+    ASSERT_DOUBLE_EQ(*before.centerAltitude, 1500.0);
+
+    // Nudge the camera so setFreeCameraOptions sees a real change and re-derives the state;
+    // an unchanged round trip is a no-op and would prove nothing.
+    auto freeCamera = test.map.getFreeCameraOptions();
+    ASSERT_TRUE(freeCamera.position.has_value());
+    auto position = *freeCamera.position;
+    position[2] *= 1.000001;
+    freeCamera.position = position;
+    test.map.setFreeCameraOptions(freeCamera);
+    test.runLoop.runOnce();
+    test.frontend.render(test.map);
+
+    const auto after = test.map.getCameraOptions({});
+    ASSERT_TRUE(after.centerAltitude.has_value());
+    // The altitude survives rather than collapsing to sea level.
+    EXPECT_NEAR(*after.centerAltitude, 1500.0, 1.0);
+    // And the centre stays put instead of jumping to where the ray met sea level, which for
+    // this camera was some 2.6 km north.
+    EXPECT_NEAR(after.center->latitude(), before.center->latitude(), 1e-4);
+    EXPECT_NEAR(after.center->longitude(), before.center->longitude(), 1e-4);
+    EXPECT_NEAR(*after.zoom, *before.zoom, 1e-3);
+}
+
+TEST(Map, TerrainSkirtLength) {
+    class ForwardingHeadlessFrontend : public HeadlessFrontend {
+    public:
+        using HeadlessFrontend::HeadlessFrontend;
+        ~ForwardingHeadlessFrontend() override = default;
+        void update(std::shared_ptr<UpdateParameters> params) override {
+            lastSkirtLength = params->terrainSkirtLength;
+            HeadlessFrontend::update(std::move(params));
+        }
+        std::optional<TerrainSkirtLength> lastSkirtLength;
+    };
+
+    MapTest<StubFileSource, ForwardingHeadlessFrontend> test;
+    EXPECT_EQ(test.map.getTerrainSkirtLength(), TerrainSkirtLength::Auto);
+
+    test.map.getStyle().loadJSON(util::read_file("test/fixtures/api/empty.json"));
+    test.map.setTerrainSkirtLength(TerrainSkirtLength::None);
+    EXPECT_EQ(test.map.getTerrainSkirtLength(), TerrainSkirtLength::None);
+
+    test.runLoop.runOnce();
+    test.frontend.render(test.map);
+    ASSERT_TRUE(test.frontend.lastSkirtLength.has_value());
+    EXPECT_EQ(*test.frontend.lastSkirtLength, TerrainSkirtLength::None);
+
+    test.map.setTerrainSkirtLength(TerrainSkirtLength::Auto);
+    test.runLoop.runOnce();
+    test.frontend.render(test.map);
+    EXPECT_EQ(*test.frontend.lastSkirtLength, TerrainSkirtLength::Auto);
 }
 
 TEST(Map, ProjectionMode) {

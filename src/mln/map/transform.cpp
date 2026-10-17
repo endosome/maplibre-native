@@ -424,8 +424,13 @@ void Transform::moveBy(const ScreenCoordinate& offset, const AnimationOptions& a
 
     ScreenCoordinate pointOnScreen = state.getEdgeInsets().getCenter(state.getSize().width, state.getSize().height) -
                                      centerOffset;
-    // Use unwrapped LatLng to carry information about moveBy direction.
-    easeTo(CameraOptions().withCenter(screenCoordinateToLatLng(pointOnScreen, LatLng::Unwrapped)), animation);
+    // Use unwrapped LatLng to carry information about moveBy direction. On the plane at the
+    // centre's altitude, not sea level: over terrain the centre sits on the ground, and a
+    // sea-level point under the screen centre lies altitude·tan(pitch) beyond it - every pan
+    // step would jump the map that far (kilometres) along the view.
+    easeTo(CameraOptions().withCenter(
+               screenCoordinateToLatLng(pointOnScreen, state.getCenterAltitude(), LatLng::Unwrapped)),
+           animation);
 }
 
 LatLng Transform::getLatLng(LatLng::WrapMode wrap) const {
@@ -604,7 +609,8 @@ void Transform::startTransition(const CameraOptions& camera,
     LatLng anchorLatLng;
     if (anchor) {
         anchor->y = state.getSize().height - anchor->y;
-        anchorLatLng = state.screenCoordinateToLatLng(*anchor);
+        // At the centre's altitude, as in moveBy and moveLatLng.
+        anchorLatLng = state.screenCoordinateToLatLng(*anchor, state.getCenterAltitude(), LatLng::Unwrapped);
     }
 
     transitionStart = Clock::now();
@@ -723,10 +729,25 @@ ScreenCoordinate Transform::latLngToScreenCoordinate(const LatLng& latLng) const
     return point;
 }
 
+ScreenCoordinate Transform::latLngToScreenCoordinate(const LatLng& latLng, double elevationMeters) const {
+    vec4 p;
+    ScreenCoordinate point = state.latLngToScreenCoordinate(latLng, elevationMeters, p);
+    point.y = state.getSize().height - point.y;
+    return point;
+}
+
 LatLng Transform::screenCoordinateToLatLng(const ScreenCoordinate& point, LatLng::WrapMode wrapMode) const {
     ScreenCoordinate flippedPoint = point;
     flippedPoint.y = state.getSize().height - flippedPoint.y;
     return state.screenCoordinateToLatLng(flippedPoint, wrapMode);
+}
+
+LatLng Transform::screenCoordinateToLatLng(const ScreenCoordinate& point,
+                                           double elevationMeters,
+                                           LatLng::WrapMode wrapMode) const {
+    ScreenCoordinate flippedPoint = point;
+    flippedPoint.y = state.getSize().height - flippedPoint.y;
+    return state.screenCoordinateToLatLng(flippedPoint, elevationMeters, wrapMode);
 }
 
 double Transform::getMaxPitchForEdgeInsets(const EdgeInsets& insets) const {

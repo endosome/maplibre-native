@@ -16,6 +16,7 @@
 #include <mln/util/logging.hpp>
 #include <mln/util/platform.hpp>
 #include <mln/util/projection.hpp>
+#include <mln/style/terrain.hpp>
 
 // Java -> C++ conversion
 #include <mln/style/conversion/filter.hpp>
@@ -714,7 +715,17 @@ jni::Local<jni::Object<LatLng>> NativeMapView::latLngForProjectedMeters(JNIEnv& 
 }
 
 jni::Local<jni::Object<PointF>> NativeMapView::pixelForLatLng(JNIEnv& env, jdouble latitude, jdouble longitude) {
-    mln::ScreenCoordinate pixel = map->pixelForLatLng(mln::LatLng(latitude, longitude));
+    const mln::LatLng latLng(latitude, longitude);
+    // With 3D terrain, project onto the draped surface so markers and view overlays sit on the
+    // ground they mark rather than at sea level. The elevation lives on the render thread: a
+    // bounded round trip, skipped entirely when the style has no terrain. The batch
+    // pixelsForLatLngs stays at sea level.
+    std::optional<double> elevation;
+    if (rendererFrontend->hasStyleTerrain()) {
+        elevation = rendererFrontend->queryTerrainElevation(latLng, terrainQueryTimeout);
+    }
+    const mln::ScreenCoordinate pixel = elevation ? map->pixelForLatLng(latLng, *elevation)
+                                                  : map->pixelForLatLng(latLng);
     return PointF::New(env, static_cast<float>(pixel.x), static_cast<float>(pixel.y));
 }
 
@@ -745,7 +756,16 @@ void NativeMapView::pixelsForLatLngs(JNIEnv& env,
 }
 
 jni::Local<jni::Object<LatLng>> NativeMapView::latLngForPixel(JNIEnv& env, jfloat x, jfloat y) {
-    return LatLng::New(env, map->latLngForPixel(mln::ScreenCoordinate(x, y)));
+    const mln::ScreenCoordinate pixel(x, y);
+    // With 3D terrain, the pixel's view ray meets the draped surface before sea level; pick
+    // the surface (Renderer::queryTerrainPick) so taps land under the finger. The batch
+    // latLngsForPixels stays at sea level.
+    if (rendererFrontend->hasStyleTerrain()) {
+        if (const auto surface = rendererFrontend->queryTerrainPick(pixel, terrainQueryTimeout)) {
+            return LatLng::New(env, *surface);
+        }
+    }
+    return LatLng::New(env, map->latLngForPixel(pixel));
 }
 
 void NativeMapView::latLngsForPixels(JNIEnv& env,
@@ -1039,6 +1059,27 @@ jni::Local<jni::Object<Light>> NativeMapView::getLight(JNIEnv& env) {
     }
 }
 
+void NativeMapView::setTerrain(JNIEnv& env, const jni::String& sourceId, jni::jfloat exaggeration) {
+    map->getStyle().setTerrain(
+        std::make_unique<mln::style::Terrain>(jni::Make<std::string>(env, sourceId), exaggeration));
+}
+
+void NativeMapView::removeTerrain(JNIEnv&) {
+    map->getStyle().setTerrain(nullptr);
+}
+
+jni::Local<jni::String> NativeMapView::getTerrainSourceId(JNIEnv& env) {
+    if (const auto* terrain = map->getStyle().getTerrain()) {
+        return jni::Make<jni::String>(env, terrain->getSource());
+    }
+    return jni::Local<jni::String>();
+}
+
+jni::jfloat NativeMapView::getTerrainExaggeration(JNIEnv&) {
+    const auto* terrain = map->getStyle().getTerrain();
+    return terrain ? terrain->getExaggeration() : 1.0f;
+}
+
 jni::Local<jni::Array<jni::Object<Layer>>> NativeMapView::getLayers(JNIEnv& env) {
     // Get the core layers
     std::vector<style::Layer*> layers = map->getStyle().getLayers();
@@ -1310,6 +1351,46 @@ jni::jdouble NativeMapView::getTileLodScale(JNIEnv&) {
     return jni::jdouble(map->getTileLodScale());
 }
 
+void NativeMapView::setTerrainLoadMode(JNIEnv&, jni::jint mode) {
+    map->setTerrainLoadMode(static_cast<mln::TerrainLoadMode>(mode));
+}
+
+jni::jint NativeMapView::getTerrainLoadMode(JNIEnv&) {
+    return jni::jint(static_cast<int>(map->getTerrainLoadMode()));
+}
+
+void NativeMapView::anchorCenterOnTerrain(JNIEnv&) {
+    map->anchorCenterOnTerrain();
+}
+
+jni::jboolean NativeMapView::setCenterAltitudeKeepingView(JNIEnv&, jni::jdouble altitude) {
+    return jni::jboolean(map->setCenterAltitudeKeepingView(altitude));
+}
+
+jni::jdouble NativeMapView::getCenterAltitude(JNIEnv&) {
+    return jni::jdouble(map->getCameraOptions().centerAltitude.value_or(0.0));
+}
+
+void NativeMapView::setTerrainSkirtLength(JNIEnv&, jni::jint length) {
+    map->setTerrainSkirtLength(static_cast<mln::TerrainSkirtLength>(length));
+}
+
+jni::jint NativeMapView::getTerrainSkirtLength(JNIEnv&) {
+    return jni::jint(static_cast<int>(map->getTerrainSkirtLength()));
+}
+
+void NativeMapView::setCenterClampedToGround(JNIEnv&, jni::jboolean clamped) {
+    map->setCenterClampedToGround(clamped);
+}
+
+jni::jboolean NativeMapView::getCenterClampedToGround(JNIEnv&) {
+    return jni::jboolean(map->getCenterClampedToGround());
+}
+
+void NativeMapView::setDebugAboveGroundLog(JNIEnv&, jni::jboolean enabled) {
+    map->setDebugAboveGroundLog(enabled);
+}
+
 void NativeMapView::setTileLodPitchThreshold(JNIEnv&, jni::jdouble threshold) {
     map->setTileLodPitchThreshold(threshold);
 }
@@ -1522,6 +1603,10 @@ void NativeMapView::registerNative(jni::JNIEnv& env) {
         METHOD(&NativeMapView::setGlobalStateProperty, "nativeSetGlobalStateProperty"),
         METHOD(&NativeMapView::getGlobalState, "nativeGetGlobalState"),
         METHOD(&NativeMapView::getLight, "nativeGetLight"),
+        METHOD(&NativeMapView::setTerrain, "nativeSetTerrain"),
+        METHOD(&NativeMapView::removeTerrain, "nativeRemoveTerrain"),
+        METHOD(&NativeMapView::getTerrainSourceId, "nativeGetTerrainSourceId"),
+        METHOD(&NativeMapView::getTerrainExaggeration, "nativeGetTerrainExaggeration"),
         METHOD(&NativeMapView::getLayers, "nativeGetLayers"),
         METHOD(&NativeMapView::getLayer, "nativeGetLayer"),
         METHOD(&NativeMapView::addLayer, "nativeAddLayer"),
@@ -1548,6 +1633,16 @@ void NativeMapView::registerNative(jni::JNIEnv& env) {
         METHOD(&NativeMapView::getTileLodMinRadius, "nativeGetTileLodMinRadius"),
         METHOD(&NativeMapView::setTileLodScale, "nativeSetTileLodScale"),
         METHOD(&NativeMapView::getTileLodScale, "nativeGetTileLodScale"),
+        METHOD(&NativeMapView::setTerrainLoadMode, "nativeSetTerrainLoadMode"),
+        METHOD(&NativeMapView::getTerrainLoadMode, "nativeGetTerrainLoadMode"),
+        METHOD(&NativeMapView::anchorCenterOnTerrain, "nativeAnchorCenterOnTerrain"),
+        METHOD(&NativeMapView::setCenterAltitudeKeepingView, "nativeSetCenterAltitudeKeepingView"),
+        METHOD(&NativeMapView::getCenterAltitude, "nativeGetCenterAltitude"),
+        METHOD(&NativeMapView::setTerrainSkirtLength, "nativeSetTerrainSkirtLength"),
+        METHOD(&NativeMapView::getTerrainSkirtLength, "nativeGetTerrainSkirtLength"),
+        METHOD(&NativeMapView::setCenterClampedToGround, "nativeSetCenterClampedToGround"),
+        METHOD(&NativeMapView::getCenterClampedToGround, "nativeGetCenterClampedToGround"),
+        METHOD(&NativeMapView::setDebugAboveGroundLog, "nativeSetDebugAboveGroundLog"),
         METHOD(&NativeMapView::setTileLodPitchThreshold, "nativeSetTileLodPitchThreshold"),
         METHOD(&NativeMapView::getTileLodPitchThreshold, "nativeGetTileLodPitchThreshold"),
         METHOD(&NativeMapView::setTileLodZoomShift, "nativeSetTileLodZoomShift"),

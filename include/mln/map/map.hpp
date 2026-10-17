@@ -119,7 +119,15 @@ public:
 
     // Projection
     ScreenCoordinate pixelForLatLng(const LatLng&) const;
+    /// Screen position of a point `elevationMeters` above sea level. With 3D terrain, pass the
+    /// (exaggerated) terrain height at that location - see `Renderer::queryTerrainElevation` -
+    /// so annotations and markers land on the draped surface rather than at sea level.
+    ScreenCoordinate pixelForLatLng(const LatLng&, double elevationMeters) const;
     LatLng latLngForPixel(const ScreenCoordinate&, LatLng::WrapMode = LatLng::Wrapped) const;
+    /// Geographic position of the point where the screen pixel's view ray crosses the plane
+    /// `elevationMeters` above sea level (exaggerated terrain units, as pixelForLatLng). A
+    /// terrain-aware pick marches this along the ray - see MLNMapView convertPoint:toLatLngFromView:.
+    LatLng latLngForPixel(const ScreenCoordinate&, double elevationMeters) const;
     std::vector<ScreenCoordinate> pixelsForLatLngs(const std::vector<LatLng>&) const;
     std::vector<LatLng> latLngsForPixels(const std::vector<ScreenCoordinate>&,
                                          LatLng::WrapMode = LatLng::Wrapped) const;
@@ -198,6 +206,10 @@ public:
     /// screen. The distance based algorithm observes `TileLodScale` and
     /// `TileLodPitchThreshold` and ignores `TileLodMinRadius` and
     /// `TileLodZoomShift`.
+    /// When "adaptive" is selected, the zoom is chosen per tile from the field of
+    /// view and a tile-count budget - maplibre-gl-js's tile zoom function - at every
+    /// pitch rather than past a threshold. It observes none of the four settings
+    /// above.
     void setTileLodMinRadius(double radius);
     double getTileLodMinRadius() const;
     void setTileLodScale(double scale);
@@ -208,6 +220,50 @@ public:
     double getTileLodZoomShift() const;
     void setTileLodMode(TileLodMode mode);
     TileLodMode getTileLodMode() const;
+
+    /// Selects the 3D-terrain progressive-loading budget (see TerrainLoadMode). Default
+    /// is Quality (no budget). Balanced/Performance spread new-tile builds and drape
+    /// re-renders across frames for smoother interaction on weaker GPUs, at the cost of a
+    /// brief progressive fill-in. No effect when terrain is not enabled.
+    void setTerrainLoadMode(TerrainLoadMode mode);
+    TerrainLoadMode getTerrainLoadMode() const;
+
+    /// Selects whether terrain tiles are skirted (see TerrainSkirtLength). Default is Auto.
+    /// None suits a map drawn over a transparent background, where the skirts would show as
+    /// vertical artifacts. Changing it rebuilds the terrain mesh and every tile drawable.
+    /// No effect when terrain is not enabled.
+    void setTerrainSkirtLength(TerrainSkirtLength length);
+    TerrainSkirtLength getTerrainSkirtLength() const;
+
+    /// Whether the map centre rides the terrain surface rather than sea level. With it on
+    /// (the default, as in maplibre-gl-js) the centre altitude follows the rendered terrain
+    /// height under the centre, so pitching over tall ground keeps the camera above it
+    /// instead of sinking in. Inert when terrain is not enabled.
+    void setCenterClampedToGround(bool clamped);
+    bool getCenterClampedToGround() const;
+
+    /// Moves the camera's centre onto the terrain under it without moving the camera: the centre
+    /// slides along the line of sight up to the ground and the zoom tightens by the distance saved,
+    /// so nothing on screen shifts. Rotating and pitching then turn around the ground being
+    /// looked at, not a sea-level point behind it. Inert while the style has no terrain, so a
+    /// gesture handler can call it unconditionally. Removing the terrain brings the centre back
+    /// down to sea level the same way.
+    void anchorCenterOnTerrain();
+
+    /// Moves the camera's centre along the line of sight to `altitudeMeters` above sea level
+    /// (exaggeration applied, as the terrain is drawn) without moving the camera: the centre and
+    /// zoom change, nothing on screen does. anchorCenterOnTerrain() is this at the ground height;
+    /// 0 puts the centre back at sea level. A centre and zoom describe the same view only at the
+    /// same centre altitude (CameraOptions::centerAltitude), so to restore a saved camera, set its
+    /// altitude with this first, then jump to its centre and zoom. Returns false when nothing
+    /// moved: the centre is already at that altitude, or that altitude is (nearly) at the camera.
+    bool setCenterAltitudeKeepingView(double altitudeMeters);
+
+    /// Debug: when enabled, RenderTerrain logs the camera eye's clearance over the terrain
+    /// ("ABOVE-GROUND ...") each frame it is near/below the surface. Off by default; the
+    /// per-frame elevation sampling is skipped entirely when off, so it has no cost otherwise.
+    void setDebugAboveGroundLog(bool enabled);
+    bool getDebugAboveGroundLog() const;
 
     ClientOptions getClientOptions() const;
 

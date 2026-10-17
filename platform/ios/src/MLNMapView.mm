@@ -2220,6 +2220,8 @@ public:
 
   if (pan.state == UIGestureRecognizerStateBegan) {
     self.userTrackingMode = MLNUserTrackingModeNone;
+    // With terrain, drag the ground being looked at, not a sea-level plane under it.
+    self.mbglMap.anchorCenterOnTerrain();
 
     [self notifyGestureDidBegin];
   } else if (pan.state == UIGestureRecognizerStateChanged) {
@@ -2292,6 +2294,8 @@ public:
   self.cameraChangeReasonBitmask |= MLNCameraChangeReasonGesturePinch;
 
   if (pinch.state == UIGestureRecognizerStateBegan) {
+    // With terrain, turn round the ground being looked at, not a sea-level point behind it.
+    self.mbglMap.anchorCenterOnTerrain();
     self.scale = powf(2, [self zoomLevel]);
 
     if (abs(pinch.velocity) > abs(self.rotate.velocity)) {
@@ -2401,6 +2405,10 @@ public:
     return;
   }
 
+  if (rotate.state == UIGestureRecognizerStateBegan) {
+    // With terrain, turn round the ground being looked at, not a sea-level point behind it.
+    self.mbglMap.anchorCenterOnTerrain();
+  }
   if (rotate.state == UIGestureRecognizerStateBegan || !self.isRotating) {
     self.angle = MLNRadiansFromDegrees(*self.mbglMap.getCameraOptions().bearing) * -1;
 
@@ -2682,6 +2690,8 @@ public:
   static CGFloat initialPitch;
 
   if (twoFingerDrag.state == UIGestureRecognizerStateBegan) {
+    // With terrain, turn round the ground being looked at, not a sea-level point behind it.
+    self.mbglMap.anchorCenterOnTerrain();
     CGPoint midPoint = [twoFingerDrag translationInView:twoFingerDrag.view];
     // In the following if and for the first execution middlePoint
     // will be equal to dragGestureMiddlePoint and the resulting
@@ -3978,6 +3988,16 @@ static void *windowScreenContext = &windowScreenContext;
   [self setZoomLevel:zoomLevel animated:NO];
 }
 
+- (CLLocationDistance)centerAltitude {
+  return self.mbglMap.getCameraOptions().centerAltitude.value_or(0.0);
+}
+
+- (BOOL)setCenterAltitudeKeepingView:(CLLocationDistance)altitude {
+  MLNLogDebug(@"Setting centerAltitude keeping the view: %f", altitude);
+  self.cameraChangeReasonBitmask |= MLNCameraChangeReasonProgrammatic;
+  return self.mbglMap.setCenterAltitudeKeepingView(altitude);
+}
+
 - (void)setZoomLevel:(double)zoomLevel animated:(BOOL)animated {
   MLNLogDebug(@"Setting zoomLevel: %f animated: %@", zoomLevel, MLNStringFromBOOL(animated));
   if (zoomLevel == self.zoomLevel) return;
@@ -4629,8 +4649,19 @@ static void *windowScreenContext = &windowScreenContext;
 /// Converts a point in the view’s coordinate system to a geographic coordinate.
 - (mln::LatLng)convertPoint:(CGPoint)point toLatLngFromView:(nullable UIView *)view {
   CGPoint convertedPoint = [self convertPoint:point fromView:view];
-  return self.mbglMap.latLngForPixel(mln::ScreenCoordinate(convertedPoint.x, convertedPoint.y))
-      .wrapped();
+  const mln::ScreenCoordinate pixel(convertedPoint.x, convertedPoint.y);
+  // With 3D terrain, the pixel's view ray meets the draped surface before sea level, so the
+  // sea-level unprojection would land well past the spot under the finger. Inverse of
+  // convertLatLng:toPointToView:. The renderer runs on the main thread on iOS, so the terrain
+  // pick is safe here; it returns nullopt without terrain.
+  if (_rendererFrontend) {
+    if (mln::Renderer *renderer = _rendererFrontend->getRenderer()) {
+      if (const auto surface = renderer->queryTerrainPick(pixel)) {
+        return surface->wrapped();
+      }
+    }
+  }
+  return self.mbglMap.latLngForPixel(pixel).wrapped();
 }
 
 - (CGPoint)convertCoordinate:(CLLocationCoordinate2D)coordinate
@@ -4643,7 +4674,17 @@ static void *windowScreenContext = &windowScreenContext;
 
 /// Converts a geographic coordinate to a point in the view’s coordinate system.
 - (CGPoint)convertLatLng:(mln::LatLng)latLng toPointToView:(nullable UIView *)view {
-  mln::ScreenCoordinate pixel = self.mbglMap.pixelForLatLng(latLng);
+  // With 3D terrain, project onto the draped surface so annotation views, the user location
+  // view and callouts sit on the ground they mark instead of at sea level. The renderer runs on
+  // the main thread on iOS, so the terrain query is safe here.
+  std::optional<double> elevation;
+  if (_rendererFrontend) {
+    if (mln::Renderer *renderer = _rendererFrontend->getRenderer()) {
+      elevation = renderer->queryTerrainElevation(latLng);
+    }
+  }
+  mln::ScreenCoordinate pixel = elevation ? self.mbglMap.pixelForLatLng(latLng, *elevation)
+                                          : self.mbglMap.pixelForLatLng(latLng);
   return [self convertPoint:CGPointMake(pixel.x, pixel.y) toView:view];
 }
 

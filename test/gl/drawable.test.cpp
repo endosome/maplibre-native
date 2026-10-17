@@ -13,6 +13,7 @@
 #include <mln/renderer/paint_parameters.hpp>
 #include <mln/renderer/pattern_atlas.hpp>
 #include <mln/renderer/render_static_data.hpp>
+#include <mln/renderer/texture_pool.hpp>
 #include <mln/shaders/gl/shader_program_gl.hpp>
 #include <mln/shaders/program_parameters.hpp>
 #include <mln/shaders/segment.hpp>
@@ -35,6 +36,7 @@ TEST(DrawableGL, DrawsWithReplacedIndexBuffer) {
     RenderStaticData staticData{std::make_unique<gfx::ShaderRegistry>()};
     LineAtlas lineAtlas;
     PatternAtlas patternAtlas;
+    TexturePool texturePool{256};
     PaintParameters parameters{context,
                                1,
                                backend,
@@ -46,6 +48,7 @@ TEST(DrawableGL, DrawsWithReplacedIndexBuffer) {
                                staticData,
                                lineAtlas,
                                patternAtlas,
+                               texturePool,
                                0,
                                0,
                                1,

@@ -28,6 +28,8 @@ public:
     RenderTiles getRenderTilesSortedByYPosition() const override;
     const Tile* getRenderedTile(const UnwrappedTileID&) const override;
     Immutable<std::vector<RenderTile>> getRawRenderTiles() const override { return renderTiles; }
+    /// Every tile the pyramid currently holds, rendered or merely retained (e.g. DEM ancestors).
+    const TilePyramid& getTilePyramid() const { return tilePyramid; }
 
     std::unordered_map<std::string, std::vector<Feature>> queryRenderedFeatures(
         const ScreenLineString& geometry,
@@ -76,6 +78,10 @@ protected:
                                 bool needsRendering,
                                 bool needsRelayout,
                                 const TileParameters&) = 0;
+    /// The fetched TileJSON's `tileSize` when it declares one, else `declared`: TileJSON wins,
+    /// as in maplibre-gl-js.
+    uint16_t resolveTileSize(uint16_t declared) const;
+
     // Returns tileset from the current impl.
     virtual const std::optional<Tileset>& getTileset() const = 0;
 

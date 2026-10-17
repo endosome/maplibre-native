@@ -427,8 +427,17 @@ ScreenCoordinate Map::pixelForLatLng(const LatLng& latLng) const {
     return impl->transform.latLngToScreenCoordinate(impl->transform.getState().latLngNearCenter(latLng));
 }
 
+ScreenCoordinate Map::pixelForLatLng(const LatLng& latLng, double elevationMeters) const {
+    return impl->transform.latLngToScreenCoordinate(impl->transform.getState().latLngNearCenter(latLng),
+                                                    elevationMeters);
+}
+
 LatLng Map::latLngForPixel(const ScreenCoordinate& pixel, LatLng::WrapMode wrapMode) const {
     return impl->transform.screenCoordinateToLatLng(pixel, wrapMode);
+}
+
+LatLng Map::latLngForPixel(const ScreenCoordinate& pixel, double elevationMeters) const {
+    return impl->transform.screenCoordinateToLatLng(pixel, elevationMeters);
 }
 
 std::vector<ScreenCoordinate> Map::pixelsForLatLngs(const std::vector<LatLng>& latLngs) const {
@@ -605,6 +614,50 @@ void Map::setTileLodMode(TileLodMode mode) {
 
 TileLodMode Map::getTileLodMode() const {
     return impl->tileLodMode;
+}
+
+void Map::setTerrainLoadMode(TerrainLoadMode mode) {
+    impl->terrainLoadMode = mode;
+}
+
+TerrainLoadMode Map::getTerrainLoadMode() const {
+    return impl->terrainLoadMode;
+}
+
+void Map::setTerrainSkirtLength(TerrainSkirtLength length) {
+    impl->terrainSkirtLength = length;
+}
+
+TerrainSkirtLength Map::getTerrainSkirtLength() const {
+    return impl->terrainSkirtLength;
+}
+
+void Map::anchorCenterOnTerrain() {
+    impl->anchorCenterOnTerrain();
+}
+
+bool Map::setCenterAltitudeKeepingView(double altitudeMeters) {
+    if (!impl->setCenterAltitudeKeepingView(altitudeMeters)) {
+        return false;
+    }
+    impl->onUpdate();
+    return true;
+}
+
+void Map::setCenterClampedToGround(bool clamped) {
+    impl->centerClampedToGround = clamped;
+}
+
+bool Map::getCenterClampedToGround() const {
+    return impl->centerClampedToGround;
+}
+
+void Map::setDebugAboveGroundLog(bool enabled) {
+    impl->debugAboveGroundLog = enabled;
+}
+
+bool Map::getDebugAboveGroundLog() const {
+    return impl->debugAboveGroundLog;
 }
 
 ClientOptions Map::getClientOptions() const {

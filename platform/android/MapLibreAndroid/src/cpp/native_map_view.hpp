@@ -283,6 +283,14 @@ public:
 
     jni::Local<jni::Object<Light>> getLight(JNIEnv&);
 
+    void setTerrain(JNIEnv&, const jni::String& sourceId, jni::jfloat exaggeration);
+
+    void removeTerrain(JNIEnv&);
+
+    jni::Local<jni::String> getTerrainSourceId(JNIEnv&);
+
+    jni::jfloat getTerrainExaggeration(JNIEnv&);
+
     jni::Local<jni::Array<jni::Object<Layer>>> getLayers(JNIEnv&);
 
     jni::Local<jni::Object<Layer>> getLayer(JNIEnv&, const jni::String&);
@@ -332,6 +340,26 @@ public:
     void setTileLodScale(JNIEnv&, jni::jdouble);
 
     jni::jdouble getTileLodScale(JNIEnv&);
+
+    void setTerrainLoadMode(JNIEnv&, jni::jint);
+
+    jni::jint getTerrainLoadMode(JNIEnv&);
+
+    void anchorCenterOnTerrain(JNIEnv&);
+
+    jni::jboolean setCenterAltitudeKeepingView(JNIEnv&, jni::jdouble);
+
+    jni::jdouble getCenterAltitude(JNIEnv&);
+
+    void setTerrainSkirtLength(JNIEnv&, jni::jint);
+
+    jni::jint getTerrainSkirtLength(JNIEnv&);
+
+    void setCenterClampedToGround(JNIEnv&, jni::jboolean);
+
+    jni::jboolean getCenterClampedToGround(JNIEnv&);
+
+    void setDebugAboveGroundLog(JNIEnv&, jni::jboolean);
 
     void setTileLodPitchThreshold(JNIEnv&, jni::jdouble);
 
@@ -406,6 +434,9 @@ private:
     // Minimum texture size according to OpenGL ES 2.0 specification.
     int width = 64;
     int height = 64;
+
+    // Terrain-aware projection round trips (pixelForLatLng / latLngForPixel on 3D terrain)
+    static constexpr auto terrainQueryTimeout = std::chrono::milliseconds(200);
 
     // Ensure these are initialised last
     std::unique_ptr<mln::Map> map;

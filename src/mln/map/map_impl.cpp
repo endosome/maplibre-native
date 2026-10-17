@@ -1,3 +1,6 @@
+#include <mln/util/projection.hpp>
+#include <cmath>
+#include <limits>
 #include <mln/layermanager/layer_manager.hpp>
 #include <mln/map/map_impl.hpp>
 #include <mln/renderer/update_parameters.hpp>
@@ -114,6 +117,27 @@ void Map::Impl::onUpdate() {
 
     transform.updateTransitions(timePoint);
 
+    // Terrain removed: a centre that gestures anchored on it (or the clamp held there) would stay
+    // up to kilometres above the now flat map, and pans, tile cover and label placement would
+    // all work on that raised plane. Bring it back to sea level, keeping the view - once no
+    // transition is running, since one in flight re-applies the altitude it started with.
+    const bool hasTerrain = style->impl->getTerrain() != nullptr;
+    if (hadTerrain && !hasTerrain) {
+        centerAwaitingSeaLevel = true;
+    } else if (hasTerrain) {
+        centerAwaitingSeaLevel = false;
+    }
+    hadTerrain = hasTerrain;
+    if (centerAwaitingSeaLevel && !transform.inTransition()) {
+        centerAwaitingSeaLevel = false;
+        setCenterAltitudeKeepingView(0.0);
+    }
+
+    std::optional<Immutable<style::Terrain::Impl>> terrainImpl;
+    if (auto* terrain = style->impl->getTerrain()) {
+        terrainImpl = terrain->impl;
+    }
+
     UpdateParameters params = {.styleLoaded = style->impl->isLoaded(),
                                .mode = mode,
                                .pixelRatio = pixelRatio,
@@ -125,6 +149,7 @@ void Map::Impl::onUpdate() {
                                .spriteLoaded = style->impl->areSpritesLoaded(),
                                .transitionOptions = style->impl->getTransitionOptions(),
                                .light = style->impl->getLight()->impl,
+                               .terrain = terrainImpl,
                                .images = style->impl->getImageImpls(),
                                .sources = style->impl->getSourceImpls(),
                                .layers = style->impl->getLayerImpls(),
@@ -141,7 +166,10 @@ void Map::Impl::onUpdate() {
                                .tileLodScale = tileLodScale,
                                .tileLodPitchThreshold = tileLodPitchThreshold,
                                .tileLodZoomShift = tileLodZoomShift,
-                               .tileLodMode = tileLodMode};
+                               .tileLodMode = tileLodMode,
+                               .terrainLoadMode = terrainLoadMode,
+                               .terrainSkirtLength = terrainSkirtLength,
+                               .debugAboveGroundLog = debugAboveGroundLog};
 
     rendererFrontend.update(std::make_shared<UpdateParameters>(std::move(params)));
 }
@@ -315,6 +343,69 @@ void Map::Impl::onDidFinishRenderingMap() {
         }
     }
 };
+
+void Map::Impl::anchorCenterOnTerrain() {
+    // The last reported height outlives a removed terrain; the style says whether there is one.
+    if (!style->impl->getTerrain() || std::isnan(terrainCenterElevation)) {
+        return;
+    }
+    if (setCenterAltitudeKeepingView(terrainCenterElevation)) {
+        onUpdate();
+    }
+}
+
+bool Map::Impl::setCenterAltitudeKeepingView(double altitudeMeters) {
+    const TransformState& state = transform.getState();
+    const double rise = altitudeMeters - state.getCenterAltitude();
+    if (std::abs(rise) < 1.0) {
+        return false;
+    }
+    const CameraOptions camera = transform.getCameraOptions(std::nullopt);
+    if (!camera.center || !camera.zoom) {
+        return false;
+    }
+    const double pitch = util::deg2rad(camera.pitch.value_or(0.0));
+    const double bearing = util::deg2rad(camera.bearing.value_or(0.0));
+    const LatLng center = *camera.center;
+    // Camera-to-centre distance in metres, along the line of sight.
+    const double metresPerPixel = Projection::getMetersPerPixelAtLatitude(center.latitude(), *camera.zoom);
+    const double distance = state.getCameraToCenterDistance() * metresPerPixel;
+    // Up the line of sight by `rise` (down, for a negative one): that much closer to the camera,
+    // rise·tan(pitch) nearer it on the ground.
+    const double closer = rise / std::max(std::cos(pitch), 0.05);
+    const double remaining = distance - closer;
+    if (remaining < distance * 0.05) {
+        return false; // the ground is (nearly) at the camera: leave it
+    }
+    const double shift = rise * std::tan(pitch);
+    // Towards the camera, which sits opposite the bearing.
+    const double north = -shift * std::cos(bearing);
+    const double east = -shift * std::sin(bearing);
+    const LatLng anchored{center.latitude() + north / 111195.0,
+                          center.longitude() + east / (111195.0 * std::cos(util::deg2rad(center.latitude())))};
+    transform.jumpTo(CameraOptions()
+                         .withCenter(anchored)
+                         .withZoom(*camera.zoom + std::log2(distance / remaining))
+                         .withCenterAltitude(altitudeMeters));
+    return true;
+}
+
+void Map::Impl::onTerrainCenterElevationChanged(double elevationMeters) {
+    terrainCenterElevation = elevationMeters;
+    if (!centerClampedToGround) {
+        return;
+    }
+    // Sub-metre differences are the terrain cover shifting under a camera that just moved,
+    // not the ground actually changing height; acting on them would chase itself.
+    constexpr double minimumChangeMeters = 0.5;
+    if (std::abs(transform.getState().getCenterAltitude() - elevationMeters) < minimumChangeMeters) {
+        return;
+    }
+    // Raising the centre onto the terrain moves the orbit plane, not the centre's lng/lat,
+    // so this settles rather than feeding back into the next frame's sample.
+    transform.jumpTo(CameraOptions().withCenterAltitude(elevationMeters));
+    onUpdate();
+}
 
 void Map::Impl::jumpTo(const CameraOptions& camera) {
     cameraMutated = true;

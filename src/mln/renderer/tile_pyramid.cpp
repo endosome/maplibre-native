@@ -110,11 +110,14 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
     std::vector<OverscaledTileID> idealTiles;
     std::vector<OverscaledTileID> panTiles;
 
-    util::TileCoverParameters tileCoverParameters = {.transformState = parameters.transformState,
-                                                     .tileLodMinRadius = parameters.tileLodMinRadius,
-                                                     .tileLodScale = parameters.tileLodScale,
-                                                     .tileLodPitchThreshold = parameters.tileLodPitchThreshold,
-                                                     .tileLodMode = parameters.tileLodMode};
+    util::TileCoverParameters tileCoverParameters = {
+        .transformState = parameters.transformState,
+        .tileLodMinRadius = parameters.tileLodMinRadius,
+        .tileLodScale = parameters.tileLodScale,
+        .tileLodPitchThreshold = parameters.tileLodPitchThreshold,
+        .tileLodMode = parameters.tileLodMode,
+        .roundZoom = type == SourceType::Raster || type == SourceType::Video,
+        .elevationProvider = parameters.elevationProvider};
 
     if (std::cmp_greater_equal(overscaledZoom, zoomRange.min)) {
         int32_t idealZoom = std::min<int32_t>(zoomRange.max, overscaledZoom);
@@ -177,9 +180,13 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
     // levels. Child tiles are used from the cache, but not created.
     std::optional<util::TileRange> tileRange = std::nullopt;
     if (bounds) {
-        int32_t maxZoom = (parameters.tileLodMode == TileLodMode::Distance)
-                              ? zoomRange.max
-                              : std::min(tileZoom, static_cast<int32_t>(zoomRange.max));
+        // A variable-zoom cover asks for tiles finer than the nominal zoom near the camera, so
+        // a bounded source has to size its range to its own max zoom. Capping at the nominal
+        // zoom refuses those tiles, and updateRenderables drops the parents they would have
+        // replaced without a fallback, which reads as the layer blinking to the background.
+        const bool variableZoom = parameters.tileLodMode == TileLodMode::Distance ||
+                                  parameters.tileLodMode == TileLodMode::Adaptive;
+        int32_t maxZoom = variableZoom ? zoomRange.max : std::min(tileZoom, static_cast<int32_t>(zoomRange.max));
         tileRange = util::TileRange::fromLatLngBounds(*bounds, zoomRange.min, maxZoom);
     }
     auto createTileFn = [&](const OverscaledTileID& tileID) -> Tile* {
@@ -195,6 +202,31 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
 
         return tiles.emplace(tileID, std::move(tile)).first->second.get();
     };
+
+    // Keep ancestors of the ideal cover loaded (but not rendered) when asked to - see
+    // TileParameters::retainAncestorLevels.
+    if (parameters.retainAncestorLevels > 0) {
+        std::set<OverscaledTileID> ancestors;
+        for (const auto& id : idealTiles) {
+            const auto& c = id.canonical;
+            for (uint8_t level = 1; level <= parameters.retainAncestorLevels && level <= c.z; ++level) {
+                const auto az = static_cast<uint8_t>(c.z - level);
+                if (az < zoomRange.min) {
+                    break;
+                }
+                ancestors.emplace(az, id.wrap, CanonicalTileID(az, c.x >> level, c.y >> level));
+            }
+        }
+        for (const auto& id : ancestors) {
+            Tile* tile = getTileFn(id);
+            if (!tile) {
+                tile = createTileFn(id);
+            }
+            if (tile) {
+                retainTileFn(*tile, TileNecessity::Required);
+            }
+        }
+    }
 
     auto previouslyRenderedTiles = std::move(renderedTiles);
 
