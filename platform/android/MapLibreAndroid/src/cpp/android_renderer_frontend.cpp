@@ -67,6 +67,10 @@ public:
         delegate.invoke(&RendererObserver::onTerrainCenterElevationChanged, elevationMeters);
     }
 
+    void onTerrainCameraTooLow(double minimumAltitudeMeters) override {
+        delegate.invoke(&RendererObserver::onTerrainCameraTooLow, minimumAltitudeMeters);
+    }
+
     void onStyleImageMissing(const std::string& id, const StyleImageMissingCallback& done) override {
         delegate.invoke(&RendererObserver::onStyleImageMissing, id, done);
     }

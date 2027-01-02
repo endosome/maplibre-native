@@ -122,6 +122,9 @@ void Map::cancelTransitions() {
 
 void Map::setGestureInProgress(bool inProgress) {
     impl->transform.setGestureInProgress(inProgress);
+    if (inProgress) {
+        impl->gestureBegan();
+    }
     impl->onUpdate();
 }
 
@@ -148,23 +151,27 @@ CameraOptions Map::getCameraOptions(const std::optional<EdgeInsets>& padding) co
 }
 
 void Map::jumpTo(const CameraOptions& camera) {
+    impl->cameraPlaced(camera);
     impl->jumpTo(camera);
 }
 
 void Map::easeTo(const CameraOptions& camera, const AnimationOptions& animation) {
     impl->cameraMutated = true;
+    impl->cameraPlaced(camera);
     impl->transform.easeTo(camera, animation);
     impl->onUpdate();
 }
 
 void Map::flyTo(const CameraOptions& camera, const AnimationOptions& animation) {
     impl->cameraMutated = true;
+    impl->cameraPlaced(camera);
     impl->transform.flyTo(camera, animation);
     impl->onUpdate();
 }
 
 void Map::moveBy(const ScreenCoordinate& point, const AnimationOptions& animation) {
     impl->cameraMutated = true;
+    impl->cameraMoved();
     impl->transform.moveBy(point, animation);
     impl->onUpdate();
 }

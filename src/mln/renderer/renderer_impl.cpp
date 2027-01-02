@@ -818,6 +818,19 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
             lastReportedCenterElevation = centerElevation;
             observer->onTerrainCenterElevationChanged(centerElevation);
         }
+        // The centre keeps its height during a gesture, so a drag can carry the camera into higher ground.
+        const auto& camera = updateParameters->transformState;
+        if (terrain->isEnabled() && camera.getPitch() > 0) {
+            if (const auto eye = camera.getFreeCameraOptions().getLocation()) {
+                if (const auto ground = terrain->getElevationAtLatLng(eye->location)) {
+                    const double distance = (eye->altitude - camera.getCenterAltitude()) / std::max(std::cos(camera.getPitch()), 0.05);
+                    const double minimum = *ground + util::clamp(distance * 0.04, 5.0, 100.0);
+                    if (eye->altitude < minimum) {
+                        observer->onTerrainCameraTooLow(minimum);
+                    }
+                }
+            }
+        }
     }
 
     // Fully rendered only when the terrain has caught up too: a frame whose drape targets or

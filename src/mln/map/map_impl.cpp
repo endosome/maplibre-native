@@ -128,6 +128,12 @@ void Map::Impl::onUpdate() {
         centerAwaitingSeaLevel = false;
     }
     hadTerrain = hasTerrain;
+    if (!hasTerrain) {
+        centerGrounded = false;
+        centerGroundPending = false;
+    } else if (centerGroundPending) {
+        settleCenterOnGround();
+    }
     if (centerAwaitingSeaLevel && !transform.inTransition()) {
         centerAwaitingSeaLevel = false;
         setCenterAltitudeKeepingView(0.0);
@@ -298,7 +304,7 @@ void Map::Impl::onDidFinishRenderingFrame(RenderMode renderMode,
             actionJournal->impl->onDidFinishRenderingFrame(frameStatus);
         }
 
-        if (needsRepaint || transform.inTransition()) {
+        if (needsRepaint || transform.inTransition() || (centerGroundPending && !transform.isGestureInProgress())) {
             onUpdate();
         } else if (rendererFullyLoaded) {
             observer.onDidBecomeIdle();
@@ -382,6 +388,10 @@ bool Map::Impl::setCenterAltitudeKeepingView(double altitudeMeters) {
     if (remaining < distance * 0.05) {
         return false; // the ground is (nearly) at the camera: leave it
     }
+    const double zoom = *camera.zoom + std::log2(distance / remaining);
+    if (zoom > state.getMaxZoom() || zoom < state.getMinZoom()) {
+        return false; // the zoom would be held at its limit, and the view would jump
+    }
     const double shift = rise * std::tan(pitch);
     // Towards the camera, which sits opposite the bearing.
     const double north = -shift * std::cos(bearing);
@@ -390,22 +400,91 @@ bool Map::Impl::setCenterAltitudeKeepingView(double altitudeMeters) {
                           center.longitude() + east / (111195.0 * std::cos(util::deg2rad(center.latitude())))};
     transform.jumpTo(CameraOptions()
                          .withCenter(anchored)
-                         .withZoom(*camera.zoom + std::log2(distance / remaining))
+                         .withZoom(zoom)
                          .withCenterAltitude(altitudeMeters));
     return true;
 }
 
 void Map::Impl::onTerrainCenterElevationChanged(double elevationMeters) {
     terrainCenterElevation = elevationMeters;
-    if (!centerClampedToGround) {
+    settleCenterOnGround();
+}
+
+void Map::Impl::cameraPlaced(const CameraOptions& camera) {
+    if (camera.center && !camera.anchor && !transform.isGestureInProgress()) {
+        userMovedCamera = false;
+    }
+    cameraMoved();
+}
+
+void Map::Impl::gestureBegan() {
+    constexpr int maximumSettleSteps = 4;
+    userMovedCamera = true;
+    settleSteps = maximumSettleSteps;
+    cameraMoved();
+}
+
+void Map::Impl::onTerrainCameraTooLow(double minimumAltitudeMeters) {
+    // Only for a camera the user moved: one the app placed has its centre on the ground, and lifting it would fight that.
+    if (!centerClampedToGround || !userMovedCamera || (transform.inTransition() && !transform.isGestureInProgress())) {
+        return;
+    }
+    const auto eye = transform.getState().getFreeCameraOptions().getLocation();
+    if (!eye) {
+        return;
+    }
+    const double lift = minimumAltitudeMeters - eye->altitude;
+    if (lift < 0.5) {
+        return;
+    }
+    transform.jumpTo(CameraOptions().withCenterAltitude(transform.getState().getCenterAltitude() + lift));
+    onUpdate();
+}
+
+void Map::Impl::settleCenterOnGround() {
+    const auto elevationMeters = terrainCenterElevation;
+    if (!centerClampedToGround || std::isnan(elevationMeters)) {
+        centerGroundPending = false;
         return;
     }
     // Sub-metre differences are the terrain cover shifting under a camera that just moved,
     // not the ground actually changing height; acting on them would chase itself.
     constexpr double minimumChangeMeters = 0.5;
     if (std::abs(transform.getState().getCenterAltitude() - elevationMeters) < minimumChangeMeters) {
+        centerGrounded = true;
+        centerGroundPending = false;
         return;
     }
+    // Until the ground has been known once there is no height worth keeping: take it at once, also mid-gesture.
+    if (centerGrounded) {
+        const bool transition = transform.inTransition();
+        // A view animates the end of a pinch by setting the camera itself, frame by frame: neither a gesture nor a transition.
+        constexpr auto stillFor = Milliseconds(100);
+        const bool moving = userMovedCamera && Clock::now() - lastCameraMove < stillFor;
+        if (transform.isGestureInProgress() || transition || moving) {
+            centerGroundPending = true;
+            pendingFromTransition = pendingFromTransition || transition;
+            return;
+        }
+        const bool afterTransition = std::exchange(pendingFromTransition, false);
+        centerGroundPending = false;
+        if (userMovedCamera) {
+            if (settleSteps > 0) {
+                --settleSteps;
+                if (setCenterAltitudeKeepingView(elevationMeters)) {
+                    onUpdate();
+                }
+            }
+            return;
+        }
+        if (afterTransition) {
+            transform.easeTo(CameraOptions().withCenterAltitude(elevationMeters), AnimationOptions(Milliseconds(300)));
+            onUpdate();
+            return;
+        }
+    }
+    centerGrounded = true;
+    centerGroundPending = false;
     // Raising the centre onto the terrain moves the orbit plane, not the centre's lng/lat,
     // so this settles rather than feeding back into the next frame's sample.
     transform.jumpTo(CameraOptions().withCenterAltitude(elevationMeters));
