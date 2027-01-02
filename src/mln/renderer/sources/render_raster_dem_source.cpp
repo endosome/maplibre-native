@@ -26,11 +26,25 @@ uint16_t RenderRasterDEMSource::getTileSize() const {
     return resolveTileSize(impl().getTileSize());
 }
 
+std::optional<Range<double>> RenderRasterDEMSource::getKnownElevationRange(const CanonicalTileID& id) const {
+    for (uint8_t level = 0; level <= id.z; ++level) {
+        const auto it = knownElevation.find(CanonicalTileID(id.z - level, id.x >> level, id.y >> level));
+        if (it != knownElevation.end()) {
+            return it->second;
+        }
+    }
+    return std::nullopt;
+}
+
 void RenderRasterDEMSource::updateInternal(const Tileset& tileset,
                                            const std::vector<Immutable<LayerProperties>>& layers,
                                            const bool needsRendering,
                                            const bool needsRelayout,
                                            const TileParameters& parameters) {
+    if (knownElevationTileset != tileset) {
+        knownElevation.clear();
+        knownElevationTileset = tileset;
+    }
     tilePyramid.update(layers,
                        needsRendering,
                        needsRelayout,
@@ -47,6 +61,13 @@ void RenderRasterDEMSource::updateInternal(const Tileset& tileset,
 
 void RenderRasterDEMSource::onTileChanged(Tile& tile) {
     auto& demtile = static_cast<RasterDEMTile&>(tile);
+
+    if (const auto* bucket = demtile.getBucket()) {
+        const auto& demData = bucket->getDEMData();
+        knownElevation.insert_or_assign(tile.id.canonical,
+                                        Range<double>{static_cast<double>(demData.getMinElevation()),
+                                                      static_cast<double>(demData.getMaxElevation())});
+    }
 
     std::map<DEMTileNeighbors, DEMTileNeighbors> opposites = {
         {DEMTileNeighbors::Left, DEMTileNeighbors::Right},

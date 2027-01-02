@@ -11,11 +11,11 @@ namespace mln {
 class RenderSource;
 
 /// Answers "how high is the terrain here?" for util::tileCover, from the DEM source's
-/// currently loaded tiles, so that sources are asked for the tiles the terrain mesh
+/// loaded tiles, so that sources are asked for the tiles the terrain mesh
 /// actually needs (see util::TileElevationProvider).
 ///
-/// A tile's own DEM is used when loaded, otherwise the nearest loaded ancestor's range,
-/// which contains it. The answer only has to be conservative: too large an elevation
+/// A tile's own DEM is used when it has been loaded, otherwise the nearest loaded ancestor's range,
+/// which contains it; both are remembered after the tile is dropped. The answer only has to be conservative: too large an elevation
 /// range loads a tile that turns out not to be visible, too small drops one that is.
 ///
 /// For a tile with *no* loaded DEM covering it, it reports the aggregate range of the
