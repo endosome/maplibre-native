@@ -5,6 +5,7 @@
 - (void)setCoreData:(const mln::gfx::RenderingStats&)stats {
   _encodingTime = stats.encodingTime;
   _renderingTime = stats.renderingTime;
+  _frameTime = stats.frameTime;
   _updateAge = stats.updateAge;
   _numFrames = stats.numFrames;
   _numDrawCalls = stats.numDrawCalls;

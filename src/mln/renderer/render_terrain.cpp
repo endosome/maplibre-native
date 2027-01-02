@@ -87,19 +87,20 @@ struct LoadedDEMTile {
     const DEMData* data;
 };
 
-std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
-    std::vector<LoadedDEMTile> out;
+/// Calls `visit` with every DEM tile that holds heights, in the pyramid's order, until it returns false. A tile kept at two
+/// overscaled zooms comes twice; take the first.
+template <typename Visit>
+void visitLoadedDEMTiles(const RenderSource* demSource, Visit&& visit) {
     // Core builds without RTTI; a raster-dem render source is always a RenderTileSource.
     if (!demSource || demSource->baseImpl->type != style::SourceType::RasterDEM) {
-        return out;
+        return;
     }
     const auto* tileSource = static_cast<const RenderTileSource*>(demSource);
     for (const auto& [id, tile] : tileSource->getTilePyramid().getTiles()) {
         if (!tile || tile->kind != Tile::Kind::RasterDEM) {
             continue;
         }
-        auto* demTile = static_cast<RasterDEMTile*>(tile.get());
-        auto* bucket = demTile->getBucket();
+        auto* bucket = static_cast<RasterDEMTile*>(tile.get())->getBucket();
         if (!bucket) {
             continue;
         }
@@ -107,19 +108,20 @@ std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
         if (!demData.getImagePtr() || demData.getImagePtr()->size.isEmpty() || demData.dim <= 0) {
             continue;
         }
-        const UnwrappedTileID unwrapped = id.toUnwrapped();
-        bool duplicate = false;
-        for (const auto& existing : out) {
-            if (existing.id == unwrapped) {
-                duplicate = true;
-                break;
-            }
+        if (!visit(LoadedDEMTile{id.toUnwrapped(), &demData})) {
+            return;
         }
-        if (duplicate) {
-            continue;
-        }
-        out.push_back({unwrapped, &demData});
     }
+}
+
+std::vector<LoadedDEMTile> loadedDEMTiles(const RenderSource* demSource) {
+    std::vector<LoadedDEMTile> out;
+    visitLoadedDEMTiles(demSource, [&](const LoadedDEMTile& loaded) {
+        if (std::ranges::none_of(out, [&](const LoadedDEMTile& existing) { return existing.id == loaded.id; })) {
+            out.push_back(loaded);
+        }
+        return true;
+    });
     return out;
 }
 
@@ -696,14 +698,14 @@ float RenderTerrain::getElevation(const UnwrappedTileID& tileID_, float x, float
     }
 
     // Deepest loaded DEM tile (with data) matching the requested tile or an ancestor of it
-    const LoadedDEMTile* best = nullptr;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
+    std::optional<LoadedDEMTile> best;
+    visitLoadedDEMTiles(demSource, [&](const LoadedDEMTile& candidate) {
         if ((candidate.id == tileID || tileID.isChildOf(candidate.id)) &&
             (!best || candidate.id.canonical.z > best->id.canonical.z)) {
-            best = &candidate;
+            best = candidate;
         }
-    }
+        return true;
+    });
     if (!best) {
         return 0.0f;
     }
@@ -776,14 +778,15 @@ std::optional<std::function<float(const Point<float>&)>> RenderTerrain::elevatio
     if (!demSource || !isEnabled()) {
         return std::nullopt;
     }
-    const LoadedDEMTile* best = nullptr;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
+    // Asked for every tile with labels, every frame: a walk over the tiles, without building the list of them each time.
+    std::optional<LoadedDEMTile> best;
+    visitLoadedDEMTiles(demSource, [&](const LoadedDEMTile& candidate) {
         if ((candidate.id == tileID || tileID.isChildOf(candidate.id)) &&
             (!best || candidate.id.canonical.z > best->id.canonical.z)) {
-            best = &candidate;
+            best = candidate;
         }
-    }
+        return true;
+    });
     if (!best) {
         return std::nullopt;
     }
@@ -864,15 +867,14 @@ std::optional<double> RenderTerrain::getElevationAtLatLng(const LatLng& latLng) 
         return std::nullopt;
     }
     // Deepest loaded DEM tile with data that contains the point
-    const LoadedDEMTile* best = nullptr;
+    std::optional<LoadedDEMTile> best;
     double bestX = 0;
     double bestY = 0;
-    const auto loaded = loadedDEMTiles(demSource);
-    for (const auto& candidate : loaded) {
+    visitLoadedDEMTiles(demSource, [&](const LoadedDEMTile& candidate) {
         const UnwrappedTileID& id = candidate.id;
         const auto z = static_cast<int32_t>(id.canonical.z);
         if (best && z <= static_cast<int32_t>(best->id.canonical.z)) {
-            continue;
+            return true;
         }
         // The integer-zoom overload projects into tile units (world size 2^z), not pixels.
         const Point<double> world = Projection::project(latLng, z);
@@ -880,12 +882,13 @@ std::optional<double> RenderTerrain::getElevationAtLatLng(const LatLng& latLng) 
         const double tx = world.x - (static_cast<double>(id.canonical.x) + static_cast<double>(id.wrap) * tilesAcross);
         const double ty = world.y - static_cast<double>(id.canonical.y);
         if (tx < 0.0 || tx >= 1.0 || ty < 0.0 || ty >= 1.0) {
-            continue;
+            return true;
         }
-        best = &candidate;
+        best = candidate;
         bestX = tx * util::EXTENT;
         bestY = ty * util::EXTENT;
-    }
+        return true;
+    });
     if (!best) {
         return std::nullopt;
     }

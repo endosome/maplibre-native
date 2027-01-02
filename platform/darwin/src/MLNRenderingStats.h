@@ -11,6 +11,9 @@ MLN_EXPORT
 /// Frame CPU rendering time (seconds)
 @property (readonly) double renderingTime;
 
+/// When the most recent frame's drawing commands were all given (seconds of the steady clock: only
+/// differences between frames mean something)
+@property (readonly) double frameTime;
 /// How old the camera and style the most recent frame shows were when its drawing commands were all
 /// given (seconds)
 @property (readonly) double updateAge;

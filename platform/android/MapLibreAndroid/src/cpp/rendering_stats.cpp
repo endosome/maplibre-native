@@ -26,6 +26,8 @@ void RenderingStats::Update(jni::JNIEnv& env,
     SetField(renderingTime, jni::jdouble);
     SetField(frameTime, jni::jdouble);
     SetField(updateAge, jni::jdouble);
+    SetField(numDrapeTargetsRendered, jni::jint);
+    SetField(numDrapeCoverageScans, jni::jint);
     SetField(numFrames, jni::jint);
     SetField(numDrawCalls, jni::jint);
     SetField(totalDrawCalls, jni::jint);

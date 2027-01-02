@@ -10,6 +10,10 @@ public class RenderingStats {
   public double frameTime = 0.0;
   /// How old the camera and style that frame shows were by then (seconds)
   public double updateAge = 0.0;
+  /// Number of 3D ground textures painted
+  public int numDrapeTargetsRendered = 0;
+  /// Number of 3D ground textures checked for a change of what lies on them
+  public int numDrapeCoverageScans = 0;
 
   /// Number of frames rendered
   public int numFrames = 0;
