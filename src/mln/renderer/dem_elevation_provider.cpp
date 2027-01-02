@@ -48,38 +48,11 @@ std::optional<Range<double>> DEMElevationProvider::getTileElevationRange(const C
         return std::nullopt;
     }
 
-    const auto renderTiles = demSource->getRawRenderTiles();
-    if (renderTiles->empty()) {
-        return std::nullopt;
-    }
-
-    // The tile's own DEM, or failing that the deepest loaded ancestor: an ancestor's
-    // range covers this tile's area, so it stays conservative, just looser.
-    const DEMData* best = nullptr;
-    uint8_t bestZoom = 0;
-    for (const auto& renderTile : *renderTiles) {
-        const auto& tile = renderTile.getTile();
-        if (tile.kind != Tile::Kind::RasterDEM) {
-            continue;
-        }
-        const auto& candidate = renderTile.id.canonical;
-        const bool covers = candidate == id || id.isChildOf(candidate);
-        if (!covers || (best && candidate.z <= bestZoom)) {
-            continue;
-        }
-        const auto* demTile = static_cast<const RasterDEMTile*>(&tile);
-        const auto* bucket = const_cast<RasterDEMTile*>(demTile)->getBucket();
-        if (!bucket) {
-            continue;
-        }
-        best = &bucket->getDEMData();
-        bestZoom = candidate.z;
-        if (candidate == id) {
-            break; // exact match; nothing looser can improve on it
-        }
-    }
-
-    if (!best) {
+    // The tile's own DEM, or failing that the deepest ancestor's, of all those loaded so far: an ancestor's range covers
+    // this tile's area, so it stays conservative, just looser. Not only of those drawn now: which are drawn follows from
+    // the cover this decides, and the two would chase each other (see RenderRasterDEMSource::knownElevation).
+    const auto known = demSource->getKnownElevationRange(id);
+    if (!known) {
         // No DEM covers this tile. Fall back to the range of terrain loaded in view
         // (nullopt only if nothing is loaded), so the cover dilation's frustumCull can
         // decide the tile on its (assumed) elevation instead of treating it as flat.
@@ -88,7 +61,7 @@ std::optional<Range<double>> DEMElevationProvider::getTileElevationRange(const C
 
     // Exaggeration is applied to the mesh in the terrain vertex shader, so the bounds
     // have to carry it too, or an exaggerated peak would still be culled.
-    return Range<double>{best->getMinElevation() * exaggeration, best->getMaxElevation() * exaggeration};
+    return Range<double>{known->min * exaggeration, known->max * exaggeration};
 }
 
 } // namespace mln

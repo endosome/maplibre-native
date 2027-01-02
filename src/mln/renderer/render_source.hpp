@@ -8,11 +8,13 @@
 #include <mln/util/geo.hpp>
 #include <mln/util/geojson.hpp>
 #include <mln/util/feature.hpp>
+#include <mln/util/range.hpp>
 #include <mln/style/source_impl.hpp>
 #include <mln/style/layer_properties.hpp>
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -116,6 +118,10 @@ public:
     virtual void dumpDebugLogs() const = 0;
 
     virtual uint8_t getMaxZoom() const;
+
+    /// For an elevation source, the heights (m) of the tile, or failing that of its closest ancestor, among all the tiles
+    /// loaded so far, drawn now or not; nullopt when none covers it, and for every other source.
+    virtual std::optional<Range<double>> getKnownElevationRange(const CanonicalTileID&) const { return std::nullopt; }
 
     /// The tile size the source selects tiles with, which decides the zoom its cover lands on.
     /// Not necessarily the size its tiles decode to.
