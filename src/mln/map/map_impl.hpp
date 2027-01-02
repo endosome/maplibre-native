@@ -65,6 +65,7 @@ public:
     void onWillStartRenderingMap() final;
     void onDidFinishRenderingMap() final;
     void onTerrainCenterElevationChanged(double elevationMeters) final;
+    void onTerrainCameraTooLow(double minimumAltitudeMeters) final;
     void onStyleImageMissing(const std::string&, const std::function<void()>&) final;
     void onRemoveUnusedStyleImages(const std::vector<std::string>&) final;
     void onRegisterShaders(gfx::ShaderRegistry&) final;
@@ -126,6 +127,24 @@ public:
     bool centerClampedToGround = false;
     /// Terrain height under the centre, as the renderer last reported it (NaN until then).
     double terrainCenterElevation = std::numeric_limits<double>::quiet_NaN();
+    /// Puts the centre on the ground last reported, if it is to ride it (centerClampedToGround) and may now.
+    /// While a gesture or a transition runs the centre keeps its height: following the ground there carries the whole
+    /// camera up and down over every ridge the centre passes. Afterwards a camera the user moved stays where it is and
+    /// only its centre slides onto the ground; one the app placed keeps the centre and zoom asked for and rises with it.
+    void settleCenterOnGround();
+    /// The app placed the camera (a centre was asked for, outside a gesture).
+    void cameraPlaced(const CameraOptions&);
+    /// Something moved the camera: what settles it waits until it has been still for a moment.
+    void cameraMoved() { lastCameraMove = Clock::now(); }
+    void gestureBegan();
+    bool centerGrounded = false;      ///< the centre has been put on the ground since the terrain was set
+    bool centerGroundPending = false; ///< the ground changed while the centre had to keep its height
+    bool pendingFromTransition = false;
+    bool userMovedCamera = false;
+    /// What is left of the slides onto the ground after a gesture. Each slide moves the centre, so the ground under it changes; on
+    /// ground steeper than the line of sight that need not converge, and the map would never come to rest.
+    int settleSteps = 0;
+    TimePoint lastCameraMove = TimePoint::min();
     void anchorCenterOnTerrain();
     /// Slides the centre along the line of sight to `altitudeMeters`, the zoom following, so the
     /// camera stays where it is. False when there was nothing to move, or the plane at that

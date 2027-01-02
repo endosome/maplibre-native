@@ -68,6 +68,10 @@ public:
     /// (Map::setCenterClampedToGround) learns of it here, one frame behind.
     virtual void onTerrainCenterElevationChanged(double /*elevationMeters*/) {}
 
+    /// The camera was nearer the terrain under it than it may come, or inside it, on the frame just rendered; the
+    /// altitude it must have at least. Sent on every such frame.
+    virtual void onTerrainCameraTooLow(double /*minimumAltitudeMeters*/) {}
+
     /// Style is missing an image
     using StyleImageMissingCallback = std::function<void()>;
     virtual void onStyleImageMissing(const std::string&, const StyleImageMissingCallback& done) { done(); }
