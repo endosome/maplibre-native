@@ -22,6 +22,12 @@ struct RenderingStats {
     /// Frame CPU rendering time (seconds)
     double renderingTime = 0.0;
 
+    /// When the most recent frame's drawing commands were all given, in seconds of the steady clock (Clock::now())
+    double frameTime = 0.0;
+    /// How old the map's state that frame shows was by then (seconds): with the time a touch took to reach the map, the
+    /// delay from the finger to the frame. 0 in the static modes, which draw on request.
+    double updateAge = 0.0;
+
     /// Number of frames rendered
     int numFrames = 0;
     /// Number of draw calls (`glDrawElements`, `drawIndexedPrimitives`, etc.) executed during the most recent frame

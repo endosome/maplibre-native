@@ -24,6 +24,8 @@ void RenderingStats::Update(jni::JNIEnv& env,
 
     SetField(encodingTime, jni::jdouble);
     SetField(renderingTime, jni::jdouble);
+    SetField(frameTime, jni::jdouble);
+    SetField(updateAge, jni::jdouble);
     SetField(numFrames, jni::jint);
     SetField(numDrawCalls, jni::jint);
     SetField(totalDrawCalls, jni::jint);
