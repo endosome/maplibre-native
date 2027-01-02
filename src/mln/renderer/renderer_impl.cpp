@@ -846,6 +846,11 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
     terrainPendingFrames = terrainDeferred ? terrainPendingFrames + 1 : 0;
     const bool terrainPending = terrainDeferred && terrainPendingFrames <= maxTerrainPendingFrames;
     const bool complete = renderTreeParameters.loaded && !terrainPending;
+    const auto finishedAt = Clock::now();
+    stats->frameTime = std::chrono::duration<double>(finishedAt.time_since_epoch()).count();
+    if (renderTreeParameters.mapMode == MapMode::Continuous) {
+        stats->updateAge = std::chrono::duration<double>(finishedAt - renderTreeParameters.timePoint).count();
+    }
     observer->onDidFinishRenderingFrame(
         complete ? RendererObserver::RenderMode::Full : RendererObserver::RenderMode::Partial,
         // Request a follow-up frame if the drape budget deferred any target or the tile-build

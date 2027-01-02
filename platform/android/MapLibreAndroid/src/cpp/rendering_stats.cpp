@@ -113,6 +113,8 @@ void RenderingStats::Update(JNIEnv& env, Object<RenderingStats>& renderingStatsO
 
     SetField(encodingTime, jdouble);
     SetField(renderingTime, jdouble);
+    SetField(frameTime, jdouble);
+    SetField(updateAge, jdouble);
     SetField(numFrames, jint);
     SetField(numDrawCalls, jint);
     SetField(totalDrawCalls, jint);

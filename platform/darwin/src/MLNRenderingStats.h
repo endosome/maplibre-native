@@ -37,6 +37,10 @@ MLN_EXPORT
 /// Frame CPU rendering time (seconds)
 @property (readonly, nonatomic) double renderingTime;
 
+/// How old the camera and style the most recent frame shows were when its drawing commands were all
+/// given (seconds)
+@property (readonly) double updateAge;
+
 /// Number of frames rendered
 @property (readonly, nonatomic) int numFrames;
 /// Number of draw calls (`glDrawElements`, `drawIndexedPrimitives`, etc.) executed during the most

@@ -14,6 +14,11 @@ public class RenderingStats {
   /// Frame CPU rendering time (seconds)
   public double renderingTime = 0.0;
 
+  /// When the most recent frame's drawing commands were all given: seconds on the clock of System.nanoTime()
+  public double frameTime = 0.0;
+  /// How old the camera and style that frame shows were by then (seconds)
+  public double updateAge = 0.0;
+
   /// Number of frames rendered
   public int numFrames = 0;
   /// Number of draw calls (`glDrawElements`, `drawIndexedPrimitives`, etc.) executed during the most recent frame
